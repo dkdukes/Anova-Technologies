@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from .models import CustomUser
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from .models import CustomUser, MarketingSubscription
 
 
 class AdminCustomerSerializer(serializers.ModelSerializer):
@@ -118,6 +119,42 @@ class RegisterSerializer(serializers.ModelSerializer):
         )
 
         return user
+
+
+
+class MarketingSubscriptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = MarketingSubscription
+        fields = (
+            "full_name",
+            "email",
+            "phone",
+        )
+
+    def validate_email(self, value):
+        return value.strip().lower()
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+
+        user = None
+
+        if request and request.user.is_authenticated:
+            user = request.user
+
+        subscription, created = (
+            MarketingSubscription.objects.update_or_create(
+                email=validated_data["email"],
+                defaults={
+                    **validated_data,
+                    "user": user,
+                    "is_subscribed": True,
+                },
+            )
+        )
+
+        return subscription
 
 
 class LoginSerializer(TokenObtainPairSerializer):

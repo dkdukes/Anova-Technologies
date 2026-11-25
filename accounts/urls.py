@@ -13,7 +13,8 @@ from .views import (
     AdminUserListAPIView,
     AdminUserDetailAPIView,
     AdminUserStatusAPIView,
-    AdminUserPasswordAPIView
+    AdminUserPasswordAPIView,
+    MarketingSubscriptionAPIView,
 )
 
 
@@ -98,5 +99,10 @@ urlpatterns = [
         "admin/users/<int:pk>/password/",
         AdminUserPasswordAPIView.as_view(),
         name="admin-user-password",
+    ),
+    path(
+        "marketing/subscribe/",
+        MarketingSubscriptionAPIView.as_view(),
+        name="marketing-subscribe",
     ),
 ]

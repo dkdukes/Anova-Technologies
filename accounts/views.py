@@ -11,6 +11,7 @@ from .serializers import (
     AdminUserSerializer,
     AdminUserUpdateSerializer,
     AdminUserPasswordSerializer,
+    MarketingSubscriptionSerializer,
 )
 from .permissions import IsStaffOrAdmin, IsAdmin
 
@@ -26,6 +27,13 @@ class RegisterAPIView(generics.CreateAPIView):
 
 class LoginAPIView(TokenObtainPairView):
     serializer_class = LoginSerializer
+    permission_classes = []
+
+
+
+class MarketingSubscriptionAPIView(generics.CreateAPIView):
+
+    serializer_class = MarketingSubscriptionSerializer
     permission_classes = []
 
 
