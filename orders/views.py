@@ -13,8 +13,6 @@ from products.models import Product
 from .models import Order, OrderItem
 from .serializers import OrderSerializer, AdminOrderSerializer
 
-from payments.models import Payment
-from payments.mpesa import MpesaService
 from payments.utils import normalize_kenyan_phone
 
 from accounts.permissions import IsStaffOrAdmin
@@ -82,13 +80,12 @@ def get_delivery_fee(county):
 
 
 class CreateOrderView(APIView):
-    """Create guest or authenticated orders and initiate payment."""
+    """Create guest or authenticated orders before payment."""
 
     def post(self, request):
         customer = request.data.get("customer") or {}
         delivery = request.data.get("delivery") or {}
         items = request.data.get("items") or []
-        payment_method = request.data.get("payment_method", "mpesa")
 
         if not isinstance(customer, dict) or not isinstance(delivery, dict):
             return Response(
@@ -141,19 +138,6 @@ class CreateOrderView(APIView):
         if not county or not town or not address:
             return Response(
                 {"error": "County, town and delivery address are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Payment validation
-        if payment_method not in {"mpesa", "card", "cod"}:
-            return Response(
-                {"error": "Invalid payment method."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if payment_method == "card":
-            return Response(
-                {"error": "Card payments are not available yet."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -294,8 +278,8 @@ class CreateOrderView(APIView):
                 town=town,
                 delivery_address=address,
 
-                # Payment
-                payment_method=payment_method,
+                # Payment is handled separately through Paystack.
+                payment_method="paystack",
                 payment_status="pending",
 
                 # Order status
@@ -320,83 +304,9 @@ class CreateOrderView(APIView):
                     total_price=item["total_price"],
                 )
 
-            if payment_method == "mpesa":
-                payment = Payment.objects.create(
-                    order=order,
-                    phone_number=normalized_phone,
-                    amount=total,
-                    payment_method="mpesa",
-                )
-
-        # Cash on delivery
-        if payment_method == "cod":
-            return Response(
-                OrderSerializer(order).data,
-                status=status.HTTP_201_CREATED,
-            )
-
-        # M-Pesa payment for product subtotal only
-        try:
-            mpesa_response = MpesaService.stk_push(
-                phone_number=normalized_phone,
-                amount=total,
-                account_reference=order.order_number,
-                transaction_description="Anova Order Payment",
-            )
-
-        except Exception as error:
-            payment.result_description = str(error)[:1000]
-
-            payment.save(
-                update_fields=[
-                    "result_description",
-                    "updated_at",
-                ]
-            )
-
-            return Response(
-                {
-                    "error": "Unable to initiate M-Pesa payment.",
-                    "details": (
-                        "Please retry or contact support if an order "
-                        "number has already been created."
-                    ),
-                    "order_number": order.order_number,
-                },
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-
-        payment.merchant_request_id = mpesa_response.get(
-            "MerchantRequestID"
-        )
-        payment.checkout_request_id = mpesa_response.get(
-            "CheckoutRequestID"
-        )
-        payment.result_code = mpesa_response.get("ResponseCode")
-        payment.result_description = mpesa_response.get(
-            "ResponseDescription"
-        )
-
-        payment.save(
-            update_fields=[
-                "merchant_request_id",
-                "checkout_request_id",
-                "result_code",
-                "result_description",
-                "updated_at",
-            ]
-        )
-
+        # Return the order; the frontend proceeds to the Paystack page.
         return Response(
-            {
-                "order": OrderSerializer(order).data,
-                "payment": {
-                    "status": "pending",
-                    "checkout_request_id": payment.checkout_request_id,
-                    "merchant_request_id": payment.merchant_request_id,
-                    "message": "M-Pesa payment prompt sent to your phone.",
-                },
-            },
+            OrderSerializer(order).data,
             status=status.HTTP_201_CREATED,
         )
 
