@@ -80,8 +80,9 @@ def get_delivery_fee(county):
     )
 
 
+
 class CreateOrderView(APIView):
-    """Create an order using trusted database prices, then initiate payment."""
+    """Create guest or authenticated orders and initiate payment."""
 
     def post(self, request):
         customer = request.data.get("customer") or {}
@@ -89,7 +90,6 @@ class CreateOrderView(APIView):
         items = request.data.get("items") or []
         payment_method = request.data.get("payment_method", "mpesa")
 
-        # Validate payload structure before accessing fields.
         if not isinstance(customer, dict) or not isinstance(delivery, dict):
             return Response(
                 {"error": "Invalid customer or delivery information."},
@@ -102,71 +102,64 @@ class CreateOrderView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate customer information.
+        # Customer information
         full_name = str(customer.get("full_name") or "").strip()
         email = str(customer.get("email") or "").strip()
         phone = str(customer.get("phone") or "").strip()
 
-        if not full_name:
+        if not full_name or not email or not phone:
             return Response(
-                {"error": "Full name is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not email:
-            return Response(
-                {"error": "Email is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not phone:
-            return Response(
-                {"error": "Phone number is required."},
+                {"error": "Full name, email and phone are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         normalized_phone = normalize_kenyan_phone(phone)
+
         if not normalized_phone:
             return Response(
                 {"error": "Please enter a valid Kenyan phone number."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate delivery information.
+        # Delivery information
+        delivery_method = str(
+            delivery.get("delivery_method") or ""
+        ).strip()
+
         county = str(delivery.get("county") or "").strip()
         town = str(delivery.get("town") or "").strip()
         address = str(delivery.get("address") or "").strip()
 
-        if not county:
+        valid_delivery_methods = dict(Order.DELIVERY_METHOD_CHOICES)
+
+        if delivery_method not in valid_delivery_methods:
             return Response(
-                {"error": "County is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not town:
-            return Response(
-                {"error": "Town is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not address:
-            return Response(
-                {"error": "Delivery address is required."},
+                {"error": "Please select a valid delivery method."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if not county or not town or not address:
+            return Response(
+                {"error": "County, town and delivery address are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Payment validation
         if payment_method not in {"mpesa", "card", "cod"}:
             return Response(
                 {"error": "Invalid payment method."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Card payments are not implemented; reject before creating an order.
         if payment_method == "card":
             return Response(
                 {"error": "Card payments are not available yet."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Merge duplicate product IDs so stock validation cannot be bypassed
-        # by submitting the same product in multiple cart rows.
+        # Merge duplicate product IDs
         quantities_by_product = {}
+
         for item in items:
             if not isinstance(item, dict):
                 return Response(
@@ -175,6 +168,7 @@ class CreateOrderView(APIView):
                 )
 
             product_id = item.get("product_id")
+
             if not product_id:
                 return Response(
                     {"error": "Product ID is required."},
@@ -182,11 +176,13 @@ class CreateOrderView(APIView):
                 )
 
             raw_quantity = item.get("quantity")
+
             if isinstance(raw_quantity, bool):
                 return Response(
                     {"error": "Invalid quantity."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
             try:
                 quantity = int(raw_quantity)
             except (TypeError, ValueError, OverflowError):
@@ -202,16 +198,17 @@ class CreateOrderView(APIView):
                 )
 
             key = str(product_id)
+
             quantities_by_product[key] = (
                 quantities_by_product.get(key, 0) + quantity
             )
 
-        # Build and save the order under a short database transaction. The
-        # Safaricom network request happens after this transaction has committed.
+        # Calculate product prices using trusted database values.
         order_items = []
         subtotal = Decimal("0.00")
 
         with transaction.atomic():
+
             for product_id, quantity in quantities_by_product.items():
                 try:
                     product = (
@@ -240,11 +237,8 @@ class CreateOrderView(APIView):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
-                # Use the pricing fields saved by the product creation form.
-                # A sale price applies only when it is lower than the regular
-                # price and its optional start/end dates make the sale active.
-                # Never trust a price submitted by the browser.
                 now = timezone.now()
+
                 sale_is_valid = (
                     product.sale_price is not None
                     and product.sale_price > Decimal("0.00")
@@ -260,10 +254,16 @@ class CreateOrderView(APIView):
                 )
 
                 unit_price = Decimal(
-                    str(product.sale_price if sale_is_valid else product.price)
+                    str(
+                        product.sale_price
+                        if sale_is_valid
+                        else product.price
+                    )
                 )
+
                 item_total = unit_price * quantity
                 subtotal += item_total
+
                 order_items.append(
                     {
                         "product": product,
@@ -273,8 +273,9 @@ class CreateOrderView(APIView):
                     }
                 )
 
-            delivery_fee = get_delivery_fee(county)
-            total = subtotal + delivery_fee
+            # Delivery fee is confirmed separately by Anova.
+            delivery_fee = Decimal("0.00")
+            total = subtotal
 
             order = Order.objects.create(
                 user=(
@@ -285,12 +286,22 @@ class CreateOrderView(APIView):
                 full_name=full_name,
                 email=email,
                 phone=normalized_phone,
+
+                # Delivery
+                delivery_method=delivery_method,
+                delivery_fee_confirmed=False,
                 county=county,
                 town=town,
                 delivery_address=address,
+
+                # Payment
                 payment_method=payment_method,
                 payment_status="pending",
+
+                # Order status
                 status="pending",
+
+                # Money
                 subtotal=subtotal,
                 delivery_fee=delivery_fee,
                 total=total,
@@ -298,6 +309,7 @@ class CreateOrderView(APIView):
 
             for item in order_items:
                 product = item["product"]
+
                 OrderItem.objects.create(
                     order=order,
                     product=product,
@@ -316,14 +328,14 @@ class CreateOrderView(APIView):
                     payment_method="mpesa",
                 )
 
-        # Cash on delivery does not require an M-Pesa request.
+        # Cash on delivery
         if payment_method == "cod":
             return Response(
                 OrderSerializer(order).data,
                 status=status.HTTP_201_CREATED,
             )
 
-        # Initiate M-Pesa after the order/payment records have committed.
+        # M-Pesa payment for product subtotal only
         try:
             mpesa_response = MpesaService.stk_push(
                 phone_number=normalized_phone,
@@ -331,25 +343,40 @@ class CreateOrderView(APIView):
                 account_reference=order.order_number,
                 transaction_description="Anova Order Payment",
             )
+
         except Exception as error:
             payment.result_description = str(error)[:1000]
-            payment.save(update_fields=["result_description", "updated_at"])
+
+            payment.save(
+                update_fields=[
+                    "result_description",
+                    "updated_at",
+                ]
+            )
+
             return Response(
                 {
                     "error": "Unable to initiate M-Pesa payment.",
                     "details": (
-                        "Please retry or contact support if an order number "
-                        "has already been created."
+                        "Please retry or contact support if an order "
+                        "number has already been created."
                     ),
                     "order_number": order.order_number,
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        payment.merchant_request_id = mpesa_response.get("MerchantRequestID")
-        payment.checkout_request_id = mpesa_response.get("CheckoutRequestID")
+        payment.merchant_request_id = mpesa_response.get(
+            "MerchantRequestID"
+        )
+        payment.checkout_request_id = mpesa_response.get(
+            "CheckoutRequestID"
+        )
         payment.result_code = mpesa_response.get("ResponseCode")
-        payment.result_description = mpesa_response.get("ResponseDescription")
+        payment.result_description = mpesa_response.get(
+            "ResponseDescription"
+        )
+
         payment.save(
             update_fields=[
                 "merchant_request_id",

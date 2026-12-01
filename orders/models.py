@@ -28,6 +28,13 @@ class Order(models.Model):
         ("cod", "Cash on Delivery"),
     ]
 
+    DELIVERY_METHOD_CHOICES = [
+        ("own_delivery", "I'll arrange my own delivery (Uber, Bolt or own delivery)"),
+        ("pickup_mtaani", "Pickup Mtaani"),
+        ("matatu_courier", "Matatu / Courier Services"),
+        ("rider_nairobi_cbd", "Rider – Nairobi CBD"),
+    ]
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -48,9 +55,21 @@ class Order(models.Model):
     phone = models.CharField(max_length=30)
 
     # Delivery information
+    # Delivery information
+    delivery_method = models.CharField(
+        max_length=30,
+        choices=DELIVERY_METHOD_CHOICES,
+        blank=True,
+        default="",
+    )
+
     county = models.CharField(max_length=100)
     town = models.CharField(max_length=100)
     delivery_address = models.TextField()
+
+    delivery_fee_confirmed = models.BooleanField(
+        default=False,
+    )
 
     # Payment
     payment_method = models.CharField(

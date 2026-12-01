@@ -1,3 +1,4 @@
+
 from rest_framework import serializers
 
 from .models import Order, OrderItem
@@ -24,6 +25,11 @@ class OrderSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    delivery_method_display = serializers.CharField(
+        source="get_delivery_method_display",
+        read_only=True,
+    )
+
     class Meta:
         model = Order
         fields = (
@@ -32,19 +38,28 @@ class OrderSerializer(serializers.ModelSerializer):
             "full_name",
             "email",
             "phone",
+
+            # Delivery
+            "delivery_method",
+            "delivery_method_display",
+            "delivery_fee_confirmed",
             "county",
             "town",
             "delivery_address",
+
+            # Payment
             "payment_method",
             "payment_status",
             "status",
+
+            # Money
             "subtotal",
             "delivery_fee",
             "total",
+
             "items",
             "created_at",
         )
-
 
 
 # =========================================================
@@ -93,6 +108,11 @@ class AdminOrderSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    delivery_method_display = serializers.CharField(
+        source="get_delivery_method_display",
+        read_only=True,
+    )
+
     class Meta:
         model = Order
 
@@ -107,6 +127,9 @@ class AdminOrderSerializer(serializers.ModelSerializer):
             "phone",
 
             # Delivery
+            "delivery_method",
+            "delivery_method_display",
+            "delivery_fee_confirmed",
             "county",
             "town",
             "delivery_address",
