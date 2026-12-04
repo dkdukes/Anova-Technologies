@@ -22,7 +22,7 @@ from rest_framework.views import APIView
 
 from orders.models import Order
 from products.models import Product
-from .models import Payment
+from .models import Payment, PaymentAttempt
 
 
 logger = logging.getLogger(__name__)
@@ -68,14 +68,22 @@ def verify_with_paystack(reference):
         response.raise_for_status()
         result = response.json()
     except requests.RequestException:
-        logger.exception("Could not contact Paystack to verify reference %s", reference)
+        logger.exception(
+            "Could not contact Paystack to verify reference %s",
+            reference,
+        )
         return None, "Unable to contact Paystack. Please try again."
     except ValueError:
-        logger.exception("Paystack returned invalid JSON while verifying %s", reference)
+        logger.exception(
+            "Paystack returned invalid JSON while verifying %s",
+            reference,
+        )
         return None, "Paystack returned an invalid response."
 
     if not result.get("status"):
-        return None, result.get("message") or "Paystack verification was unsuccessful."
+        return None, result.get("message") or (
+            "Paystack verification was unsuccessful."
+        )
 
     data = result.get("data")
     if not isinstance(data, dict):
@@ -84,24 +92,31 @@ def verify_with_paystack(reference):
     return data, None
 
 
-def mark_payment_successful(payment, verified_data):
-    """Mark a verified transaction paid and decrement stock exactly once."""
-    with transaction.atomic():
-        payment = (
-            Payment.objects.select_for_update()
-            .select_related("order")
-            .get(pk=payment.pk)
-        )
-        order = Order.objects.select_for_update().get(pk=payment.order_id)
+def mark_payment_successful(payment_attempt, verified_data):
+    """
+    Mark a verified Paystack attempt successful.
 
-        if payment.is_verified:
+    PaymentAttempt is the authoritative record for each Paystack reference.
+    The order lock ensures that only the first successful attempt deducts stock.
+    """
+    with transaction.atomic():
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .select_related("order")
+            .get(pk=payment_attempt.pk)
+        )
+        order = Order.objects.select_for_update().get(
+            pk=attempt.order_id
+        )
+
+        if attempt.is_verified:
             return order
 
         expected_amount = int(
-            (payment.amount * 100).quantize(Decimal("1"))
+            (attempt.amount * 100).quantize(Decimal("1"))
         )
-        actual_amount = verified_data.get("amount")
 
+        actual_amount = verified_data.get("amount")
         try:
             actual_amount = int(actual_amount)
         except (TypeError, ValueError):
@@ -109,41 +124,101 @@ def mark_payment_successful(payment, verified_data):
 
         if (
             verified_data.get("status") != "success"
-            or verified_data.get("reference") != payment.paystack_reference
+            or verified_data.get("reference") != attempt.paystack_reference
             or actual_amount != expected_amount
-            or str(verified_data.get("currency", "")).upper() != get_currency()
+            or str(verified_data.get("currency", "")).upper()
+            != get_currency()
         ):
             raise ValueError(
                 "Paystack transaction details do not match this order."
             )
 
+        # Record this successful attempt even if another attempt already paid
+        # the order. Do not deduct stock or overwrite the original payment.
         if order.payment_status == "paid":
-            payment.is_verified = True
-            payment.result_code = "success"
-            payment.result_description = "Payment already recorded for this order."
-            payment.save(update_fields=[
-                "is_verified", "result_code", "result_description", "updated_at"
-            ])
+            attempt.is_verified = True
+            attempt.result_code = "success"
+            attempt.result_description = (
+                "This transaction succeeded, but the order was already paid "
+                "by another payment attempt. Review for a possible duplicate "
+                "charge and refund."
+            )
+            attempt.save(
+                update_fields=[
+                    "is_verified",
+                    "result_code",
+                    "result_description",
+                    "updated_at",
+                ]
+            )
+            logger.critical(
+                "Possible duplicate Paystack charge: order=%s reference=%s",
+                order.order_number,
+                attempt.paystack_reference,
+            )
             return order
 
-        # Lock the payment row and use is_verified as the idempotency guard.
+        attempt.is_verified = True
+        attempt.result_code = "success"
+        attempt.result_description = (
+            verified_data.get("gateway_response")
+            or "Payment successful."
+        )
+        attempt.save(
+            update_fields=[
+                "is_verified",
+                "result_code",
+                "result_description",
+                "updated_at",
+            ]
+        )
+
+        # Keep the existing one-to-one Payment record as the order's
+        # summarized/current payment record. Historical M-Pesa fields are
+        # deliberately left untouched.
+        payment, _ = Payment.objects.select_for_update().get_or_create(
+            order=order,
+            defaults={
+                "amount": attempt.amount,
+                "payment_method": "paystack",
+                "paystack_reference": attempt.paystack_reference,
+                "is_verified": True,
+                "result_code": "success",
+                "result_description": attempt.result_description,
+            },
+        )
+
+        payment.amount = attempt.amount
+        payment.payment_method = "paystack"
+        payment.paystack_reference = attempt.paystack_reference
         payment.is_verified = True
         payment.result_code = "success"
-        payment.result_description = (
-            verified_data.get("gateway_response") or "Payment successful."
+        payment.result_description = attempt.result_description
+        payment.save(
+            update_fields=[
+                "amount",
+                "payment_method",
+                "paystack_reference",
+                "is_verified",
+                "result_code",
+                "result_description",
+                "updated_at",
+            ]
         )
-        payment.save(update_fields=[
-            "is_verified", "result_code", "result_description", "updated_at"
-        ])
 
         order.payment_method = "paystack"
         order.payment_status = "paid"
-        order.save(update_fields=[
-            "payment_method", "payment_status", "updated_at"
-        ])
+        order.save(
+            update_fields=[
+                "payment_method",
+                "payment_status",
+                "updated_at",
+            ]
+        )
 
-        # Decrement each product once. A shortage is recorded for staff review;
-        # it must not cause a confirmed Paystack payment to be silently discarded.
+        # The order row is locked and the paid status is changed in the same
+        # transaction. A second successful attempt will see "paid" and will
+        # not decrement stock again.
         inventory_warnings = []
         for item in order.items.all():
             updated = Product.objects.filter(
@@ -154,15 +229,18 @@ def mark_payment_successful(payment, verified_data):
             )
             if updated == 0:
                 inventory_warnings.append(
-                    f"Inventory warning: insufficient stock for {item.product_name} "
-                    f"(requested {item.quantity}) after successful payment."
+                    f"Inventory warning: insufficient stock for "
+                    f"{item.product_name} (requested {item.quantity}) "
+                    f"after successful payment."
                 )
 
         if inventory_warnings:
             existing_notes = (order.notes or "").strip()
             warning_text = "\n".join(inventory_warnings)
             order.notes = "\n".join(
-                part for part in (existing_notes, warning_text) if part
+                part
+                for part in (existing_notes, warning_text)
+                if part
             )
             order.save(update_fields=["notes", "updated_at"])
             logger.error(
@@ -183,7 +261,11 @@ class PaystackInitializeView(APIView):
 
         if not order_id or not payment_token:
             return Response(
-                {"error": "Order ID and payment authorization token are required."},
+                {
+                    "error": (
+                        "Order ID and payment authorization token are required."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -210,14 +292,23 @@ class PaystackInitializeView(APIView):
 
         if not order.payment_token_hash:
             return Response(
-                {"error": "This order cannot be authorized for online payment. Please create a new order."},
+                {
+                    "error": (
+                        "This order cannot be authorized for online payment. "
+                        "Please create a new order."
+                    )
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
 
         supplied_hash = hashlib.sha256(
             str(payment_token).encode("utf-8")
         ).hexdigest()
-        if not hmac.compare_digest(order.payment_token_hash, supplied_hash):
+
+        if not hmac.compare_digest(
+            order.payment_token_hash,
+            supplied_hash,
+        ):
             return Response(
                 {"error": "Invalid payment authorization for this order."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -245,6 +336,7 @@ class PaystackInitializeView(APIView):
                 "order_number": order.order_number,
             },
         }
+
         callback_url = get_callback_url()
         if callback_url:
             payload["callback_url"] = callback_url
@@ -262,13 +354,23 @@ class PaystackInitializeView(APIView):
             response.raise_for_status()
             result = response.json()
         except requests.RequestException:
-            logger.exception("Paystack initialization failed for order %s", order.order_number)
+            logger.exception(
+                "Paystack initialization failed for order %s",
+                order.order_number,
+            )
             return Response(
-                {"error": "Unable to initialize Paystack payment. Please try again."},
+                {
+                    "error": (
+                        "Unable to initialize Paystack payment. Please try again."
+                    )
+                },
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         except ValueError:
-            logger.exception("Paystack returned invalid initialization JSON for order %s", order.order_number)
+            logger.exception(
+                "Paystack returned invalid initialization JSON for order %s",
+                order.order_number,
+            )
             return Response(
                 {"error": "Paystack returned an invalid response."},
                 status=status.HTTP_502_BAD_GATEWAY,
@@ -276,34 +378,74 @@ class PaystackInitializeView(APIView):
 
         if not result.get("status"):
             return Response(
-                {"error": result.get("message") or "Payment initialization failed."},
+                {
+                    "error": (
+                        result.get("message")
+                        or "Payment initialization failed."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         data = result.get("data") or {}
         authorization_url = data.get("authorization_url")
         returned_reference = data.get("reference")
-        if not authorization_url or not returned_reference:
-            logger.error("Paystack initialization response missing URL/reference for order %s", order.order_number)
+
+        if (
+            not authorization_url
+            or not returned_reference
+            or returned_reference != reference
+        ):
+            logger.error(
+                "Paystack initialization returned an invalid URL/reference "
+                "for order %s",
+                order.order_number,
+            )
             return Response(
                 {"error": "Paystack did not return a valid payment link."},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        # Payment is OneToOne with Order. A retry may replace an earlier
-        # unverified reference; verification always uses the currently stored ref.
+        # Store every checkout as a separate attempt. Never overwrite an
+        # earlier attempt's reference.
         with transaction.atomic():
-            payment, _ = Payment.objects.update_or_create(
+            attempt = PaymentAttempt.objects.create(
+                order=order,
+                amount=amount,
+                payment_method="paystack",
+                paystack_reference=returned_reference,
+            )
+
+            # Keep the one-to-one Payment row as the order-level summary.
+            # Existing historical M-Pesa fields are not cleared.
+            payment, _ = Payment.objects.select_for_update().get_or_create(
                 order=order,
                 defaults={
                     "amount": amount,
                     "payment_method": "paystack",
                     "paystack_reference": returned_reference,
                     "is_verified": False,
-                    "result_code": None,
-                    "result_description": None,
                 },
             )
+
+            payment.amount = amount
+            payment.payment_method = "paystack"
+            payment.paystack_reference = returned_reference
+            payment.is_verified = False
+            payment.result_code = None
+            payment.result_description = None
+            payment.save(
+                update_fields=[
+                    "amount",
+                    "payment_method",
+                    "paystack_reference",
+                    "is_verified",
+                    "result_code",
+                    "result_description",
+                    "updated_at",
+                ]
+            )
+
             order.payment_method = "paystack"
             order.save(update_fields=["payment_method", "updated_at"])
 
@@ -312,7 +454,7 @@ class PaystackInitializeView(APIView):
                 "success": True,
                 "authorization_url": authorization_url,
                 "access_code": data.get("access_code"),
-                "reference": payment.paystack_reference,
+                "reference": attempt.paystack_reference,
                 "order_number": order.order_number,
             },
             status=status.HTTP_200_OK,
@@ -324,22 +466,25 @@ class PaystackVerifyView(APIView):
 
     def get(self, request, reference):
         try:
-            payment = Payment.objects.select_related("order").get(
+            attempt = PaymentAttempt.objects.select_related("order").get(
                 paystack_reference=reference
             )
-        except Payment.DoesNotExist:
+        except PaymentAttempt.DoesNotExist:
             return Response(
                 {"error": "Payment reference not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        if payment.is_verified:
-            return Response({
-                "success": True,
-                "message": "Payment already verified.",
-                "order_number": payment.order.order_number,
-                "payment_status": payment.order.payment_status,
-            })
+        if attempt.is_verified:
+            return Response(
+                {
+                    "success": True,
+                    "message": "Payment already verified.",
+                    "order_number": attempt.order.order_number,
+                    "payment_status": attempt.order.payment_status,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         verified_data, error = verify_with_paystack(reference)
         if error:
@@ -359,26 +504,35 @@ class PaystackVerifyView(APIView):
                 {
                     "success": False,
                     "message": "Payment has not been completed.",
-                    "payment_status": verified_data.get("status") or "pending",
+                    "payment_status": (
+                        verified_data.get("status") or "pending"
+                    ),
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
-            order = mark_payment_successful(payment, verified_data)
+            order = mark_payment_successful(attempt, verified_data)
         except ValueError as error:
-            logger.warning("Paystack verification mismatch for %s: %s", reference, error)
+            logger.warning(
+                "Paystack verification mismatch for %s: %s",
+                reference,
+                error,
+            )
             return Response(
                 {"error": str(error)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        return Response({
-            "success": True,
-            "message": "Payment verified successfully.",
-            "order_number": order.order_number,
-            "payment_status": order.payment_status,
-        })
+        return Response(
+            {
+                "success": True,
+                "message": "Payment verified successfully.",
+                "order_number": order.order_number,
+                "payment_status": order.payment_status,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 @method_decorator(csrf_exempt, name="dispatch")
@@ -392,7 +546,10 @@ class PaystackWebhookView(APIView):
         secret_key = get_paystack_secret()
 
         if not secret_key or not signature:
-            return JsonResponse({"error": "Missing Paystack signature."}, status=401)
+            return JsonResponse(
+                {"error": "Missing Paystack signature."},
+                status=401,
+            )
 
         # Paystack signs the raw request body with HMAC SHA-512 using the
         # Paystack secret key. Verify before parsing or trusting the payload.
@@ -401,13 +558,20 @@ class PaystackWebhookView(APIView):
             raw_body,
             hashlib.sha512,
         ).hexdigest()
+
         if not hmac.compare_digest(expected_signature, signature):
-            return JsonResponse({"error": "Invalid Paystack signature."}, status=401)
+            return JsonResponse(
+                {"error": "Invalid Paystack signature."},
+                status=401,
+            )
 
         try:
             event = json.loads(raw_body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            return JsonResponse({"error": "Invalid webhook payload."}, status=400)
+            return JsonResponse(
+                {"error": "Invalid webhook payload."},
+                status=400,
+            )
 
         if event.get("event") != "charge.success":
             return JsonResponse({"received": True}, status=200)
@@ -415,24 +579,43 @@ class PaystackWebhookView(APIView):
         data = event.get("data") or {}
         reference = data.get("reference")
         if not reference:
-            return JsonResponse({"error": "Webhook reference is missing."}, status=400)
+            return JsonResponse(
+                {"error": "Webhook reference is missing."},
+                status=400,
+            )
 
         try:
-            payment = Payment.objects.get(paystack_reference=reference)
-        except Payment.DoesNotExist:
+            attempt = PaymentAttempt.objects.get(
+                paystack_reference=reference
+            )
+        except PaymentAttempt.DoesNotExist:
             # Acknowledge unknown references to avoid endless webhook retries.
-            logger.warning("Received Paystack success webhook for unknown reference %s", reference)
+            logger.warning(
+                "Received Paystack success webhook for unknown reference %s",
+                reference,
+            )
             return JsonResponse({"received": True}, status=200)
 
         verified_data, error = verify_with_paystack(reference)
         if error:
-            logger.error("Could not verify webhook payment %s: %s", reference, error)
-            return JsonResponse({"error": "Could not verify Paystack transaction."}, status=503)
+            logger.error(
+                "Could not verify webhook payment %s: %s",
+                reference,
+                error,
+            )
+            return JsonResponse(
+                {"error": "Could not verify Paystack transaction."},
+                status=503,
+            )
 
         try:
-            mark_payment_successful(payment, verified_data)
+            mark_payment_successful(attempt, verified_data)
         except ValueError as error:
-            logger.error("Rejected Paystack webhook for %s: %s", reference, error)
+            logger.error(
+                "Rejected Paystack webhook for %s: %s",
+                reference,
+                error,
+            )
             return JsonResponse({"error": str(error)}, status=400)
 
         return JsonResponse({"received": True}, status=200)
