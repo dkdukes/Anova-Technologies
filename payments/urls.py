@@ -1,34 +1,28 @@
+
 from django.urls import path
 
 from .views import (
-    MpesaTestView,
-    MpesaStkTestView,
-    MpesaCallbackView,
-    MpesaPaymentStatusView
+    PaystackInitializeView,
+    PaystackVerifyView,
+    PaystackWebhookView,
 )
-
 
 urlpatterns = [
     path(
-        "test/",
-        MpesaTestView.as_view(),
-        name="mpesa-test",
+        "paystack/initialize/",
+        PaystackInitializeView.as_view(),
+        name="paystack-initialize",
     ),
 
     path(
-        "stk-test/",
-        MpesaStkTestView.as_view(),
-        name="mpesa-stk-test",
-    ),
-      path(
-        "mpesa/callback/",
-        MpesaCallbackView.as_view(),
-        name="mpesa-callback",
+        "paystack/verify/<str:reference>/",
+        PaystackVerifyView.as_view(),
+        name="paystack-verify",
     ),
 
     path(
-    "mpesa/status/<str:checkout_request_id>/",
-    MpesaPaymentStatusView.as_view(),
-    name="mpesa-payment-status",
-),
+        "paystack/webhook/",
+        PaystackWebhookView.as_view(),
+        name="paystack-webhook",
+    ),
 ]

@@ -1,3 +1,6 @@
+import hashlib
+import secrets
+
 from decimal import Decimal
 
 from django.db import transaction
@@ -261,6 +264,13 @@ class CreateOrderView(APIView):
             delivery_fee = Decimal("0.00")
             total = subtotal
 
+            # Generate a one-time token so only the customer who created this
+            # order can initialize its payment. Only the hash is stored in DB.
+            payment_token = secrets.token_urlsafe(32)
+            payment_token_hash = hashlib.sha256(
+                payment_token.encode("utf-8")
+            ).hexdigest()
+
             order = Order.objects.create(
                 user=(
                     request.user
@@ -281,6 +291,7 @@ class CreateOrderView(APIView):
                 # Payment is handled separately through Paystack.
                 payment_method="paystack",
                 payment_status="pending",
+                payment_token_hash=payment_token_hash,
 
                 # Order status
                 status="pending",
@@ -304,9 +315,12 @@ class CreateOrderView(APIView):
                     total_price=item["total_price"],
                 )
 
-        # Return the order; the frontend proceeds to the Paystack page.
+        # Return the raw token once. The database stores only its hash.
         return Response(
-            OrderSerializer(order).data,
+            {
+                "order": OrderSerializer(order).data,
+                "payment_token": payment_token,
+            },
             status=status.HTTP_201_CREATED,
         )
 

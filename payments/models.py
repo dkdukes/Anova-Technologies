@@ -1,9 +1,11 @@
+
 from django.db import models
 
 
 class Payment(models.Model):
 
     PAYMENT_METHOD_CHOICES = [
+        ("paystack", "Paystack"),
         ("mpesa", "M-Pesa"),
         ("card", "Card"),
         ("cod", "Cash on Delivery"),
@@ -29,9 +31,19 @@ class Payment(models.Model):
     payment_method = models.CharField(
         max_length=20,
         choices=PAYMENT_METHOD_CHOICES,
-        default="mpesa",
+        default="paystack",
     )
 
+    paystack_reference = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        unique=True,
+    )
+
+    is_verified = models.BooleanField(default=False)
+
+    # Retained for historical M-Pesa records
     merchant_request_id = models.CharField(
         max_length=100,
         blank=True,
@@ -67,13 +79,8 @@ class Payment(models.Model):
         null=True,
     )
 
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-    )
-
-    updated_at = models.DateTimeField(
-        auto_now=True,
-    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return (
