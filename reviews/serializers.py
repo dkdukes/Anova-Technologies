@@ -4,8 +4,9 @@ from .models import Review
 
 
 class ReviewSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(
-        source="user.username",
+    username = serializers.SerializerMethodField()
+
+    is_verified_purchase = serializers.BooleanField(
         read_only=True,
     )
 
@@ -18,6 +19,7 @@ class ReviewSerializer(serializers.ModelSerializer):
             "rating",
             "title",
             "comment",
+            "is_verified_purchase",
             "created_at",
             "updated_at",
         ]
@@ -25,9 +27,15 @@ class ReviewSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "username",
+            "is_verified_purchase",
             "created_at",
             "updated_at",
         ]
+
+    def get_username(self, obj):
+        if obj.user:
+            return obj.user.username
+        return "Guest"
 
     def validate_rating(self, value):
         if value < 1 or value > 5:

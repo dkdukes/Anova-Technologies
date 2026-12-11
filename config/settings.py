@@ -20,11 +20,18 @@ import cloudinary.api
 from datetime import timedelta
 
 
-load_dotenv()
+# Build paths inside the project
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load environment variables from Backend/.env
+load_dotenv(BASE_DIR / ".env")
+
+
+# Cloudinary configuration
 cloudinary.config(
-    api_key=os.getenv('API_KEY'),
-    cloud_name=os.getenv('CLOUD_NAME'),
-    api_secret=os.getenv('API_SECRET')
+    api_key=os.getenv("API_KEY"),
+    cloud_name=os.getenv("CLOUD_NAME"),
+    api_secret=os.getenv("API_SECRET")
 )
 
 
@@ -94,7 +101,11 @@ DEBUG = os.getenv("DEBUG", "False").lower() in (
 )
 # Security settings
 if not DEBUG:
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_PROXY_SSL_HEADER = (
+        "HTTP_X_FORWARDED_PROTO",
+        "https",
+    )
+
     SECURE_SSL_REDIRECT = True
 
     SESSION_COOKIE_SECURE = True
@@ -103,6 +114,11 @@ if not DEBUG:
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = False
     SECURE_HSTS_PRELOAD = False
+
+else:
+    SECURE_SSL_REDIRECT = False
+    SESSION_COOKIE_SECURE = False
+    CSRF_COOKIE_SECURE = False
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -214,26 +230,35 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 
-# Email
-# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
+# ============================================================
+# EMAIL CONFIGURATION - BREVO SMTP
+# ============================================================
 
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-MAILERS = {
-    "default": {
-        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
-        "OPTIONS": {
-            "host": os.getenv("EMAIL_HOST", "smtp-relay.brevo.com"),
-            "port": int(os.getenv("EMAIL_PORT", "587")),
-            "username": os.getenv("EMAIL_HOST_USER"),
-            "password": os.getenv("EMAIL_HOST_PASSWORD"),
-            "use_tls": True,
-        },
-    },
-}
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp-relay.brevo.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+
+EMAIL_USE_TLS = True
+EMAIL_USE_SSL = False
+
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
+
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL",
+    "no-reply@anova-technologies.com"
+)
 
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL",
     "no-reply@anova-technologies.com",
+)
+
+
+FRONTEND_URL = os.getenv(
+    "FRONTEND_URL",
+    "https://anova-technologies.com",
 )
 
 
@@ -262,3 +287,5 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
 }
+
+BREVO_API_KEY = os.getenv("BREVO_API_KEY")

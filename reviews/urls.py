@@ -5,6 +5,8 @@ from .views import (
     ProductReviewListView,
     ProductReviewCreateView,
     ProductReviewEligibilityView,
+    ReviewInvitationSubmitView,
+    ReviewInvitationView
 )
 
 urlpatterns = [
@@ -22,5 +24,17 @@ urlpatterns = [
         "products/<slug:slug>/reviews/eligibility/",
         ProductReviewEligibilityView.as_view(),
         name="product-review-eligibility",
+    ),
+
+     # Public review invitation endpoints
+    path(
+        "review-invitations/<str:token>/",
+        ReviewInvitationView.as_view(),
+        name="review-invitation-detail",
+    ),
+    path(
+        "review-invitations/<str:token>/submit/",
+        ReviewInvitationSubmitView.as_view(),
+        name="review-invitation-submit",
     ),
 ]

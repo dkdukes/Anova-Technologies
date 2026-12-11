@@ -23,6 +23,7 @@ from rest_framework.views import APIView
 from orders.models import Order
 from products.models import Product
 from .models import Payment, PaymentAttempt
+from orders.purchase_emails import queue_purchase_confirmation
 
 
 logger = logging.getLogger(__name__)
@@ -248,6 +249,10 @@ def mark_payment_successful(payment_attempt, verified_data):
                 order.order_number,
                 warning_text,
             )
+
+            # Send purchase confirmation only after the payment transaction commits.
+            queue_purchase_confirmation(order.id)
+
 
         return order
 

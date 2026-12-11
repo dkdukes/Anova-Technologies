@@ -19,6 +19,7 @@ from .serializers import OrderSerializer, AdminOrderSerializer
 from payments.utils import normalize_kenyan_phone
 
 from accounts.permissions import IsStaffOrAdmin
+from reviews.email_service import queue_review_invitations
 
 
 def get_delivery_fee(county):
@@ -381,12 +382,29 @@ class AdminOrderDetailAPIView(
         .prefetch_related("items")
     )
 
+    def perform_update(self, serializer):
+        previous_status = serializer.instance.status
+
+        order = serializer.save()
+
+        if (
+            previous_status != "delivered"
+            and order.status == "delivered"
+            and order.payment_status == "paid"
+        ):
+            transaction.on_commit(
+                lambda: queue_review_invitations(order.id),
+                robust=True,
+            )
+
     serializer_class = AdminOrderSerializer
 
     # Staff and Admin only
     permission_classes = [
         IsStaffOrAdmin
     ]
+
+    
 
 
 class DeliveryFeeView(APIView):

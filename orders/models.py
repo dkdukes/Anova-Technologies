@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 from products.models import Product
 
@@ -154,3 +155,85 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f"{self.product_name} × {self.quantity}"
+
+
+
+class EmailNotification(models.Model):
+    """
+    Tracks transactional emails sent to customers.
+
+    Supports purchase confirmations and product review invitations.
+    """
+
+    EMAIL_TYPE_CHOICES = [
+        ("purchase_confirmation", "Purchase Confirmation"),
+        ("review_invitation", "Review Invitation"),
+    ]
+
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("sent", "Sent"),
+        ("failed", "Failed"),
+    ]
+
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name="email_notifications",
+    )
+
+    order_item = models.ForeignKey(
+        OrderItem,
+        on_delete=models.CASCADE,
+        related_name="email_notifications",
+        blank=True,
+        null=True,
+    )
+
+    email_type = models.CharField(
+        max_length=30,
+        choices=EMAIL_TYPE_CHOICES,
+    )
+
+    recipient_email = models.EmailField()
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="pending",
+    )
+
+    attempts = models.PositiveIntegerField(default=0)
+
+    last_error = models.TextField(blank=True, default="")
+
+    sent_at = models.DateTimeField(
+        blank=True,
+        null=True,
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "email_type"],
+                condition=Q(order_item__isnull=True),
+                name="unique_order_email_notification",
+            ),
+            models.UniqueConstraint(
+                fields=["order_item", "email_type"],
+                condition=Q(order_item__isnull=False),
+                name="unique_item_email_notification",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.order.order_number} - "
+            f"{self.email_type} - {self.status}"
+        )
