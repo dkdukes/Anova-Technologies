@@ -244,15 +244,15 @@ def mark_payment_successful(payment_attempt, verified_data):
                 if part
             )
             order.save(update_fields=["notes", "updated_at"])
+
             logger.error(
                 "Inventory shortage after successful payment for order %s: %s",
                 order.order_number,
                 warning_text,
             )
 
-            # Send purchase confirmation only after the payment transaction commits.
-            queue_purchase_confirmation(order.id)
-
+        # Send purchase confirmation after the payment transaction commits.
+        queue_purchase_confirmation(order.id)
 
         return order
 
