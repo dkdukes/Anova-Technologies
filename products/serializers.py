@@ -50,15 +50,20 @@ class UsageSerializer(serializers.ModelSerializer):
 # ============================================================
 
 class CourseSerializer(serializers.ModelSerializer):
+    usage_slug = serializers.SlugRelatedField(
+        source="usage",
+        slug_field="slug",
+        read_only=True,
+    )
 
     class Meta:
         model = Course
-
         fields = [
             "id",
             "name",
             "slug",
             "usage",
+            "usage_slug",
             "description",
         ]
 

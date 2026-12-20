@@ -1128,38 +1128,22 @@ class AdminProductImageReplaceAPIView(APIView):
 
 
 
-class BrandListAPIView(
-
-    generics.ListAPIView
-
-):
-
-    queryset = Brand.objects.filter(
-
-        is_active=True
-
-    )
-
-
-
+class BrandListAPIView(generics.ListAPIView):
     serializer_class = BrandSerializer
 
+    def get_queryset(self):
+        products = Product.objects.filter(status="active")
 
+        category = self.request.query_params.get("category")
+        if category:
+            products = products.filter(category__slug=category)
 
-    filter_backends = [
+        brand_ids = products.values_list("brand_id", flat=True).distinct()
 
-        filters.SearchFilter,
-
-    ]
-
-
-
-    search_fields = [
-
-        "name",
-
-    ]
-
+        return Brand.objects.filter(
+            id__in=brand_ids,
+            is_active=True,
+        ).order_by("name")
 
 
 
@@ -2471,28 +2455,31 @@ class CategoryListAPIView(
 
 
 
-class UsageListAPIView(
-
-    generics.ListAPIView
-
-):
-
-    queryset = (
-
-        Usage.objects
-
-        .filter(is_active=True)
-
-        .order_by("name")
-
-    )
-
-
-
+class UsageListAPIView(generics.ListAPIView):
     serializer_class = UsageSerializer
 
+    def get_queryset(self):
+        products = Product.objects.filter(status="active")
 
+        category = self.request.query_params.get("category")
+        if category:
+            if category.lower() == "accessories":
+                products = products.filter(
+                    category__name__icontains="accessories"
+                )
+            else:
+                products = products.filter(
+                    category__slug__iexact=category
+                )
 
+        usage_ids = products.values_list(
+            "usage__id", flat=True
+        ).distinct()
+
+        return Usage.objects.filter(
+            id__in=usage_ids,
+            is_active=True,
+        ).order_by("name")
 
 
 # ============================================================
@@ -2503,30 +2490,37 @@ class UsageListAPIView(
 
 
 
-class CourseListAPIView(
-
-    generics.ListAPIView
-
-):
-
-    queryset = (
-
-        Course.objects
-
-        .filter(is_active=True)
-
-        .select_related("usage")
-
-        .order_by("name")
-
-    )
-
-
-
+class CourseListAPIView(generics.ListAPIView):
     serializer_class = CourseSerializer
 
+    def get_queryset(self):
+        products = Product.objects.filter(status="active")
 
+        category = self.request.query_params.get("category")
+        if category:
+            if category.lower() == "accessories":
+                products = products.filter(
+                    category__name__icontains="accessories"
+                )
+            else:
+                products = products.filter(
+                    category__slug__iexact=category
+                )
 
+        usage = self.request.query_params.get("usage")
+        if usage:
+            products = products.filter(
+                usage__slug__iexact=usage
+            )
+
+        course_ids = products.values_list(
+            "courses__id", flat=True
+        ).distinct()
+
+        return Course.objects.filter(
+            id__in=course_ids,
+            is_active=True,
+        ).select_related("usage").order_by("name")
 
 
 # ============================================================
@@ -2710,40 +2704,33 @@ class AdminProductImageReplaceAPIView(APIView):
 
 
 
-class BrandListAPIView(
-
-    generics.ListAPIView
-
-):
-
-    queryset = Brand.objects.filter(
-
-        is_active=True
-
-    )
-
-
-
+class BrandListAPIView(generics.ListAPIView):
     serializer_class = BrandSerializer
+    filter_backends = [filters.SearchFilter]
+    search_fields = ["name"]
 
+    def get_queryset(self):
+        products = Product.objects.filter(status="active")
 
+        category = self.request.query_params.get("category")
+        if category:
+            if category.lower() == "accessories":
+                products = products.filter(
+                    category__name__icontains="accessories"
+                )
+            else:
+                products = products.filter(
+                    category__slug__iexact=category
+                )
 
-    filter_backends = [
+        brand_ids = products.values_list(
+            "brand_id", flat=True
+        ).distinct()
 
-        filters.SearchFilter,
-
-    ]
-
-
-
-    search_fields = [
-
-        "name",
-
-    ]
-
-
-
+        return Brand.objects.filter(
+            id__in=brand_ids,
+            is_active=True,
+        ).order_by("name")
 
 
 # ============================================================
