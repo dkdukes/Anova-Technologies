@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 
 from .models import (
@@ -18,18 +19,22 @@ class SpecificationTemplateAdmin(admin.ModelAdmin):
         "is_required",
         "sort_order",
     )
+
     list_filter = (
         "category",
         "is_required",
     )
+
     search_fields = (
         "name",
-        "category_name",
+        "category__name",
     )
+
     ordering = (
         "category",
         "sort_order",
     )
+
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
@@ -37,6 +42,10 @@ class CategoryAdmin(admin.ModelAdmin):
         "name",
         "is_active",
         "created_at",
+    )
+
+    list_filter = (
+        "is_active",
     )
 
     search_fields = (
@@ -52,6 +61,10 @@ class CategoryAdmin(admin.ModelAdmin):
 class BrandAdmin(admin.ModelAdmin):
     list_display = (
         "name",
+        "is_active",
+    )
+
+    list_filter = (
         "is_active",
     )
 
@@ -85,6 +98,7 @@ class ProductAdmin(admin.ModelAdmin):
         "sale_price",
         "stock_quantity",
         "condition",
+        "is_featured",
         "status",
     )
 
@@ -92,6 +106,7 @@ class ProductAdmin(admin.ModelAdmin):
         "category",
         "brand",
         "condition",
+        "is_featured",
         "status",
     )
 
@@ -100,6 +115,10 @@ class ProductAdmin(admin.ModelAdmin):
         "sku",
         "brand__name",
         "category__name",
+    )
+
+    list_editable = (
+        "is_featured",
     )
 
     prepopulated_fields = {
@@ -134,11 +153,25 @@ class ProductAdmin(admin.ModelAdmin):
         ),
 
         (
+            "Featured Product",
+            {
+                "fields": (
+                    "is_featured",
+                ),
+                "description": (
+                    "Enable this option to display "
+                    "the product in featured sections."
+                ),
+            },
+        ),
+
+        (
             "Description",
             {
                 "fields": (
                     "short_description",
                     "description",
+                    "highlights",
                 ),
             },
         ),
@@ -149,6 +182,8 @@ class ProductAdmin(admin.ModelAdmin):
                 "fields": (
                     "price",
                     "sale_price",
+                    "sale_start_date",
+                    "sale_end_date",
                     "stock_quantity",
                     "low_stock_threshold",
                     "warranty",
@@ -169,16 +204,33 @@ class ProductAdmin(admin.ModelAdmin):
         ),
 
         (
-            "SEO",
+            "Technical Specifications",
             {
                 "fields": (
-                    "meta_title",
-                    "meta_description",
+                    "model",
+                    "cpu_cores",
+                    "cpu_speed",
+                    "display_size",
+                    "drive_type",
+                    "graphics_type",
+                    "storage_capacity",
+                    "system_memory",
+                    "cpu_manufacturer",
                 ),
+                "classes": ("collapse",),
             },
         ),
 
-       
+        (
+            "Product Classification",
+            {
+                "fields": (
+                    "usage",
+                    "courses",
+                ),
+                "classes": ("collapse",),
+            },
+        ),
 
         (
             "System Information",
@@ -187,6 +239,7 @@ class ProductAdmin(admin.ModelAdmin):
                     "created_at",
                     "updated_at",
                 ),
+                "classes": ("collapse",),
             },
         ),
     )

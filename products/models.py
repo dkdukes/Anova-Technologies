@@ -274,6 +274,11 @@ class Product(models.Model):
         ("refurbished", "Refurbished"),
     ]
 
+    is_featured = models.BooleanField(
+        default=False,
+        help_text="Show this product in featured product sections."
+    )
+
     # --------------------------------------------------------
     # STATUS
     # --------------------------------------------------------
