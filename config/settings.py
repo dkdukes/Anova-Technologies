@@ -124,7 +124,7 @@ ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv(
         "ALLOWED_HOSTS",
-        "anova-technologies.onrender.com,localhost,127.0.0.1"
+        "anova-technologies.com,www.anova-technologies.com,api.anova-technologies.com,localhost,127.0.0.1"
     ).split(",")
     if host.strip()
 ]
